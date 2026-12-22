@@ -959,6 +959,10 @@ textarea.fld{resize:vertical;line-height:1.4}
 .pitch .mod{font-size:.88rem;font-weight:600;color:color-mix(in srgb,var(--day) 88%,var(--ink))}
 .modif .btn{background:var(--ok);color:var(--onc);margin-top:4px}
 .modif small{color:var(--pencil);font-size:.92rem;line-height:1.3}
+
+#vPhoto svg .ang{fill:none;stroke:var(--gold,#FFC533);stroke-width:7;stroke-dasharray:22 16;stroke-linecap:round;filter:drop-shadow(0 0 4px rgba(0,0,0,.8))}
+#vPhoto svg circle.ang{fill:#FFC533;stroke:#fff;stroke-dasharray:none}
+.angl{display:flex;gap:6px 22px;flex-wrap:wrap;justify-content:center}
 </style>
 </head>
 <body>
@@ -4415,7 +4419,7 @@ function shrink(file){
     var u=URL.createObjectURL(file),im=new Image();
     im.onload=function(){
       function mk(max){var k=Math.min(1,max/Math.max(im.naturalWidth,im.naturalHeight)),c=document.createElement("canvas");c.width=Math.max(1,Math.round(im.naturalWidth*k));c.height=Math.max(1,Math.round(im.naturalHeight*k));c.getContext("2d",{willReadFrequently:true}).drawImage(im,0,0,c.width,c.height);return c}
-      try{var big=mk(1200),sm=mk(560);URL.revokeObjectURL(u);big.toBlob(function(b){b?ok({f:b,w:big.width,h:big.height,lab:labOf(sm)}):no(new Error("image"))},"image/jpeg",.85)}catch(e){no(e)}
+      try{var big=mk(1200),sm=mk(640);URL.revokeObjectURL(u);big.toBlob(function(b){b?ok({f:b,w:big.width,h:big.height,lab:labOf(sm)}):no(new Error("image"))},"image/jpeg",.85)}catch(e){no(e)}
     };
     im.onerror=function(){URL.revokeObjectURL(u);no(new Error("image"))};
     im.src=u;
@@ -4439,32 +4443,78 @@ function seedAt(L,x,y){
   return {l:med(0,L.a,3),a:med(1,L.a,3),b:med(2,L.a,3),hex:"#"+[0,1,2].map(function(k){return pad16(med(k,L.rgb,4))}).join("")};
 }
 function pad16(v){v=Math.round(v).toString(16);return v.length<2?"0"+v:v}
-function near(L,q,s,t){
-  var dl=L.a[q*3]-s.l,a=L.a[q*3+1],b=L.a[q*3+2],C=Math.hypot(s.a,s.b);
-  if(C>.05){var p=(a*s.a+b*s.b)/C,o=Math.abs(a*s.b-b*s.a)/C;return p>C*.4&&p>.03&&p<C*1.9&&o<t*.62&&dl<.42&&dl>-.4} // même teinte, plus claire (reflet) ou plus sombre (ombre)
-  return dl*dl+(a-s.a)*(a-s.a)+(b-s.b)*(b-s.b)<t*t*1.5;
+/* Couleur dominante du mur : sert à séparer une prise noire du bois, ou du tapis gris */
+function wallOf(L){
+  if(L.wall)return L.wall;var H={},best=null,q,k,o;
+  for(q=0;q<L.w*L.h;q+=7){k=Math.round(L.a[q*3]*14)+","+Math.round(L.a[q*3+1]*40)+","+Math.round(L.a[q*3+2]*40);o=H[k]||(H[k]=[0,0,0,0,0,0,0]);o[0]++;for(var c=0;c<3;c++){o[1+c]+=L.a[q*3+c];o[4+c]+=L.rgb[q*4+c]}}
+  for(k in H)if(!best||H[k][0]>best[0])best=H[k];
+  var n=best[0],a=best[2]/n,b=best[3]/n,C=Math.hypot(a,b);
+  return L.wall={l:best[1]/n,a:a,b:b,C:C,ha:C?a/C:0,hb:C?b/C:0,hex:"#"+[4,5,6].map(function(c){return pad16(best[c]/n)}).join("")};
 }
-function wallL(L){var v=[];for(var q=0;q<L.w*L.h;q+=97)v.push(L.a[q*3]);v.sort(function(a,b){return a-b});return v[v.length>>1]}
-/* Remplit la tache de même couleur autour d'un point, sans sortir de la boîte */
-function region(L,x,y,s,t,box,seen){
+/* Dit si un point ressemble à la prise touchée plutôt qu'au mur, à un vêtement ou à la peau */
+function looks(L,s){
+  var W=wallOf(L),A=L.a,C=Math.hypot(s.a,s.b);
+  if(C>.055&&!(W.C>.03&&Math.hypot(s.a-W.a,s.b-W.b)<.04))return function(q){ // prise de couleur : même teinte, reflets et ombres compris
+    var dl=A[q*3]-s.l,a=A[q*3+1],b=A[q*3+2],p=(a*s.a+b*s.b)/C,o=Math.abs(a*s.b-b*s.a)/C;
+    if(W.C>.03&&Math.hypot(a-W.a,b-W.b)<Math.hypot(a-s.a,b-s.b)*.8)return false;
+    return p>C*.4&&p>.03&&p<C*1.9&&o<.045&&dl<.42&&dl>-.4};
+  if(W.C>.03&&s.l<W.l-.12&&C<=.055){ // prise noire ou grise sur du bois
+    var ps=s.a*W.ha+s.b*W.hb,os=s.a*W.hb-s.b*W.ha,top=ps+(W.C-ps)*.5;
+    return function(q){var a=A[q*3+1],b=A[q*3+2],p=a*W.ha+b*W.hb,o=a*W.hb-b*W.ha;return p<top&&p>Math.min(ps,.004)-.009&&Math.abs(o-os)<.017&&A[q*3]<Math.max(s.l+.2,.62)&&A[q*3]<.8}}
+  return function(q){var dl=A[q*3]-s.l,a=A[q*3+1]-s.a,b=A[q*3+2]-s.b;return dl*dl+a*a*2+b*b*2<.0085}; // prise claire ou neutre
+}
+function isWall(L,s){var W=wallOf(L);return Math.abs(s.l-W.l)<.13&&Math.hypot(s.a-W.a,s.b-W.b)<.035}
+function region(L,x,y,ok,box,seen){
   var st=[y*L.w+x],m=[],q,px,py,own=seen||new Uint8Array(L.w*L.h);
-  if(own[st[0]]||!near(L,st[0],s,t))return m;own[st[0]]=1;
+  if(own[st[0]]||!ok(st[0]))return m;own[st[0]]=1;
   while(st.length){q=st.pop();m.push(q);px=q%L.w;py=(q-px)/L.w;
-    if(px>box[0]&&!own[q-1]&&near(L,q-1,s,t)){own[q-1]=1;st.push(q-1)}
-    if(px<box[2]&&!own[q+1]&&near(L,q+1,s,t)){own[q+1]=1;st.push(q+1)}
-    if(py>box[1]&&!own[q-L.w]&&near(L,q-L.w,s,t)){own[q-L.w]=1;st.push(q-L.w)}
-    if(py<box[3]&&!own[q+L.w]&&near(L,q+L.w,s,t)){own[q+L.w]=1;st.push(q+L.w)}}
+    if(px>box[0]&&!own[q-1]&&ok(q-1)){own[q-1]=1;st.push(q-1)}
+    if(px<box[2]&&!own[q+1]&&ok(q+1)){own[q+1]=1;st.push(q+1)}
+    if(py>box[1]&&!own[q-L.w]&&ok(q-L.w)){own[q-L.w]=1;st.push(q-L.w)}
+    if(py<box[3]&&!own[q+L.w]&&ok(q+L.w)){own[q+L.w]=1;st.push(q+L.w)}}
   return m;
 }
-/* Contour lissé : on part du centre et on regarde jusqu'où va la prise dans 20 directions */
-function outline(L,m){
-  var cx=0,cy=0,N=20,R=[],i;m.forEach(function(q){var x=q%L.w;cx+=x;cy+=(q-x)/L.w});cx/=m.length;cy/=m.length;
-  for(i=0;i<N;i++)R.push(1);
-  m.forEach(function(q){var x=q%L.w,y=(q-x)/L.w,d=Math.hypot(x-cx,y-cy)+.7,k=Math.round((Math.atan2(y-cy,x-cx)/6.28319+1)*N)%N;if(d>R[k])R[k]=d});
-  R=R.map(function(r,i){var a=[R[(i+N-1)%N],r,R[(i+1)%N]].sort(function(x,y){return x-y});return a[1]*.6+r*.4});
-  return R.map(function(r,i){var t=i/N*6.28319;return [cx+Math.cos(t)*r,cy+Math.sin(t)*r]});
+/* Masque nettoyé : ponts fins coupés, trous (vis, magnésie, reflets) bouchés, bord adouci */
+function clean(L,m,pt,all){
+  var x0=1e9,y0=1e9,x1=0,y1=0;m.forEach(function(q){var x=q%L.w,y=(q-x)/L.w;if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y});
+  var P=8,w=x1-x0+1+2*P,h=y1-y0+1+2*P,M=new Uint8Array(w*h),r=Math.max(1,Math.min(5,Math.round(Math.sqrt(m.length)/26)));
+  m.forEach(function(q){var x=q%L.w;M[((q-x)/L.w-y0+P)*w+x-x0+P]=1});
+  function blur(S,r,t){ // moyenne glissante puis seuil : dilate si t est bas, érode s'il est haut
+    var T1=new Float32Array(w*h),O=new Uint8Array(w*h),n=2*r+1,i,j,k,v;
+    for(j=0;j<h;j++){v=0;for(i=-r;i<w;i++){if(i+r<w)v+=S[j*w+i+r];if(i-r-1>=0)v-=S[j*w+i-r-1];if(i>=0)T1[j*w+i]=v}}
+    for(i=0;i<w;i++){v=0;for(j=-r;j<h;j++){if(j+r<h)v+=T1[(j+r)*w+i];if(j-r-1>=0)v-=T1[(j-r-1)*w+i];if(j>=0)O[j*w+i]=v/(n*n)>t?1:0}}
+    return O}
+  function big(S){var seen=new Uint8Array(w*h),best=[],q,c,st;for(q=0;q<w*h;q++)if(S[q]&&!seen[q]){c=[];st=[q];seen[q]=1;while(st.length){var z=st.pop();c.push(z);[z-1,z+1,z-w,z+w].forEach(function(u){if(u>=0&&u<w*h&&S[u]&&!seen[u]){seen[u]=1;st.push(u)}})}if(c.length>best.length)best=c}var O=new Uint8Array(w*h);best.forEach(function(z){O[z]=1});return O}
+  function fill(S){var out=new Uint8Array(w*h),st=[0],z;out[0]=1;while(st.length){z=st.pop();var x=z%w;[x>0?z-1:-1,x<w-1?z+1:-1,z-w,z+w].forEach(function(u){if(u>=0&&u<w*h&&!S[u]&&!out[u]){out[u]=1;st.push(u)}})}var hs=new Uint8Array(w*h),tot=m.length*.035;for(z=0;z<w*h;z++)if(!out[z]&&!S[z]&&!hs[z]){var c=[],t=[z];hs[z]=1;while(t.length){var a=t.pop();c.push(a);[a-1,a+1,a-w,a+w].forEach(function(u){if(!S[u]&&!out[u]&&!hs[u]){hs[u]=1;t.push(u)}})}if(c.length<=tot||all)c.forEach(function(u){S[u]=1})}return S}
+  var c=fill(blur(blur(M,r,.02),r,.93));      // ferme
+  c=big(blur(blur(c,r,.86),r,.12));           // ouvre, garde le plus gros morceau
+  c=big(fill(blur(c,r+1,.5)));
+  var parts=split(c);if(parts){ // deux gros volumes reliés par un passage étroit (un short noir devant, par exemple)
+    if(pt){var best=null,bd=1e9;parts.forEach(function(S){for(var q=0;q<w*h;q++)if(S[q]){var d=Math.hypot(q%w-(pt[0]-x0+P),Math.floor(q/w)-(pt[1]-y0+P));if(d<bd){bd=d;best=S}}});c=best}
+    else return parts.map(pack)}
+  function split(S){
+    var n=0,q;for(q=0;q<w*h;q++)n+=S[q];if(n<L.w*L.h*.02)return null;
+    for(var k=11;k>=6;k--){var e=Math.round(Math.sqrt(n)/k),E=blur(S,e,.985),seen=new Uint8Array(w*h),C=[];
+      for(q=0;q<w*h;q++)if(E[q]&&!seen[q]){var c1=[],st=[q];seen[q]=1;while(st.length){var z=st.pop();c1.push(z);[z-1,z+1,z-w,z+w].forEach(function(u){if(E[u]&&!seen[u]){seen[u]=1;st.push(u)}})}C.push(c1)}
+      var tt=C.reduce(function(a,b){return a+b.length},0);C=C.filter(function(c1){return c1.length>tt*.2});
+      if(C.length>1)return C.map(function(c1){var O=new Uint8Array(w*h);c1.forEach(function(z){O[z]=1});O=blur(O,e+1,.004);for(var q=0;q<w*h;q++)O[q]=O[q]&&S[q]?1:0;return big(blur(O,r+1,.5))})}
+    return null}
+  function pack(c){return {m:c,w:w,h:h,x:x0-P,y:y0-P,n:c.reduce(function(a,b){return a+b},0)}}
+  return pt?pack(c):[pack(c)];
 }
-function ell(cx,cy,rx,ry){var o=[];for(var i=0;i<14;i++){var t=i/14*6.28319,k=1+.07*Math.sin(i*2.4+cx);o.push([cx+Math.cos(t)*rx*k,cy+Math.sin(t)*ry*k])}return o}
+/* Contour : on longe le bord du masque, puis on garde quelques points réguliers */
+function outline(L,m,pt){return trace(L,clean(L,m,pt||[m[0]%L.w,Math.floor(m[0]/L.w)]))}
+function outlines(L,m){return clean(L,m).map(function(K){return trace(L,K)}).filter(Boolean)}
+function trace(L,K){
+  var M=K.m,w=K.w,s=-1,q;for(q=0;q<M.length;q++)if(M[q]){s=q;break}
+  if(s<0||K.n<12)return null;
+  var D=[[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1],[0,-1],[1,-1]],x=s%w,y=(s-x)/w,sx=x,sy=y,d=6,P=[],n=0;
+  do{P.push([x,y]);for(var i=0;i<8;i++){var k=(d+6+i)%8,a=x+D[k][0],b=y+D[k][1];if(a>=0&&b>=0&&a<w&&b<K.h&&M[b*w+a]){x=a;y=b;d=k;break}}if(i===8)break}while((x!==sx||y!==sy)&&++n<20000);
+  var N=Math.max(10,Math.min(40,Math.round(P.length/Math.max(5,L.w/70)))),o=[],R=Math.max(1,Math.round(P.length/N/2.5));
+  for(var j=0;j<N;j++){var c=Math.floor(j/N*P.length),ax=0,ay=0,z=0;for(var e=-R;e<=R;e++){var p=P[(c+e+P.length*2)%P.length];ax+=p[0];ay+=p[1];z++}o.push([ax/z+K.x+.5,ay/z+K.y+.5])}
+  o.n=K.n;return o;
+}
+function ell(cx,cy,rx,ry){var o=[];for(var i=0;i<14;i++){var t=i/14*6.28319,k=1+.07*Math.sin(i*2.4+cx);o.push([cx+Math.cos(t)*rx*k,cy+Math.sin(t)*ry*k])}o.n=3.1*rx*ry;return o}
 /* Une prise : tracé en millièmes de la largeur, centre et rayon pour la retrouver au doigt */
 function hold(P,w,hex){
   var k=1000/w,x0=1e9,y0=1e9,x1=-1e9,y1=-1e9,d="",n=P.length,i;P=P.map(function(p){return [Math.round(p[0]*k),Math.round(p[1]*k)]});
@@ -4473,50 +4523,129 @@ function hold(P,w,hex){
   d+="Q"+P[0][0]+" "+P[0][1]+" "+Math.round((P[0][0]+P[1][0])/2)+" "+Math.round((P[0][1]+P[1][1])/2)+"Z";
   return {d:d,x:Math.round((x0+x1)/2),y:Math.round((y0+y1)/2),r:Math.round(Math.max(x1-x0,y1-y0)/2),c:hex};
 }
-function holdAt(ph,x,y){ // x, y en fraction de l'image
-  var L=ph.lab,px=Math.round(x*L.w),py=Math.round(y*L.h),s=seedAt(L,px,py),R=Math.round(L.w*.17),m=region(L,px,py,s,.075,[Math.max(0,px-R),Math.max(0,py-R),Math.min(L.w-1,px+R),Math.min(L.h-1,py+R)]);
-  var f=m.length/(L.w*L.h);
-  if(f<.00012||f>.035)return hold(ell(px,py,L.w*.035,L.w*.028),L.w,s.hex);
-  return hold(outline(L,m),L.w,s.hex);
+function holdAt(ph,x,y){ // x, y en fraction de l'image ; null si on a touché le mur
+  var L=ph.lab,px=Math.max(0,Math.min(L.w-1,Math.round(x*L.w))),py=Math.max(0,Math.min(L.h-1,Math.round(y*L.h))),s=seedAt(L,px,py);
+  if(isWall(L,s))return null;
+  var m=region(L,px,py,looks(L,s),[0,0,L.w-1,L.h-1]),f=m.length/(L.w*L.h),o;
+  if(f>.14)return null;
+  o=f>.0001?outline(L,m,[px,py]):null;
+  return hold(o||ell(px,py,L.w*.02,L.w*.017),L.w,s.hex);
 }
-function holdBox(ph,B){ // boîte donnée par le coach, en pixels de la grande image
-  var L=ph.lab,k=L.w/ph.w,x=B[0]*k,y=B[1]*k,w=Math.max(4,B[2]*k),h=Math.max(4,B[3]*k),bx=[x-w*.18,y-h*.18,x+w*1.18,y+h*1.18].map(function(v,i){return Math.round(Math.max(0,Math.min((i%2?L.h:L.w)-1,v)))}),best=[],hx="";
-  [[.5,.5],[.35,.5],[.65,.5],[.5,.33],[.5,.67]].forEach(function(o){
-    var px=Math.max(0,Math.min(L.w-1,Math.round(x+w*o[0]))),py=Math.max(0,Math.min(L.h-1,Math.round(y+h*o[1]))),s=seedAt(L,px,py),m=region(L,px,py,s,.075,bx),a=m.length/((bx[2]-bx[0]+1)*(bx[3]-bx[1]+1));
-    if(a<.72&&m.length>best.length){best=m;hx=s.hex}
-  });
-  if(best.length>=w*h*.22)return hold(outline(L,best),L.w,hx);
-  return hold(ell(x+w/2,y+h/2,w/2,h/2),L.w,hx||seedAt(L,Math.round(Math.min(L.w-1,x+w/2)),Math.round(Math.min(L.h-1,y+h/2))).hex);
+function inPoly(P,x,y){var c=false;for(var i=0,j=P.length-1;i<P.length;j=i++)if((P[i][1]>y)!==(P[j][1]>y)&&x<(P[j][0]-P[i][0])*(y-P[i][1])/(P[j][1]-P[i][1])+P[i][0])c=!c;return c}
+function holdPoly(ph,pts){ // contour donné par le coach (pixels de la grande image), recalé sur les vraies couleurs
+  var L=ph.lab,k=L.w/ph.w,P=pts.map(function(p){return [Math.max(0,Math.min(L.w-1,p[0]*k)),Math.max(0,Math.min(L.h-1,p[1]*k))]}),cx=0,cy=0,x0=1e9,y0=1e9,x1=0,y1=0,i;
+  P.forEach(function(p){cx+=p[0]/P.length;cy+=p[1]/P.length;x0=Math.min(x0,p[0]);x1=Math.max(x1,p[0]);y0=Math.min(y0,p[1]);y1=Math.max(y1,p[1])});
+  var G2=1.14,Q=P.map(function(p){return [cx+(p[0]-cx)*G2+(p[0]>cx?1.5:-1.5),cy+(p[1]-cy)*G2+(p[1]>cy?1.5:-1.5)]}),V=[[],[],[]],area=0,x,y,q;
+  for(y=Math.floor(y0);y<=y1;y+=1)for(x=Math.floor(x0);x<=x1;x+=1)if(inPoly(P,x,y)){area++;q=y*L.w+x;for(i=0;i<3;i++)V[i].push(L.a[q*3+i])}
+  if(area<8)return hold(ell(cx,cy,Math.max(3,(x1-x0)/2),Math.max(3,(y1-y0)/2)),L.w,seedAt(L,Math.round(cx),Math.round(cy)).hex);
+  var md=V.map(function(v){v.sort(function(a,b){return a-b});return v[v.length>>1]}),bd=1e9,s=null; // point le plus typique de la prise
+  for(y=Math.floor(y0);y<=y1;y+=2)for(x=Math.floor(x0);x<=x1;x+=2)if(inPoly(P,x,y)){q=(y*L.w+x)*3;var d=Math.pow(L.a[q]-md[0],2)*.3+Math.pow(L.a[q+1]-md[1],2)+Math.pow(L.a[q+2]-md[2],2);if(d<bd){bd=d;s=[x,y]}}
+  s=s||[Math.round(cx),Math.round(cy)];var c=seedAt(L,s[0],s[1]),lk=looks(L,c),m=[];
+  if(!isWall(L,c))for(y=Math.max(0,Math.floor(y0-6));y<=Math.min(L.h-1,y1+6);y++)for(x=Math.max(0,Math.floor(x0-6));x<=Math.min(L.w-1,x1+6);x++)if(inPoly(Q,x,y)&&lk(y*L.w+x))m.push(y*L.w+x);
+  var o=m.length>area*.5?outline(L,m):null;
+  if(!o||o.n<area*.5){o=P.slice();o.n=area}
+  return hold(o,L.w,c.hex);
 }
 /* Toutes les prises de la même couleur que celle qu'on touche */
 function sameColor(ph,x,y){
-  var L=ph.lab,px=Math.round(x*L.w),py=Math.round(y*L.h),s=seedAt(L,px,py),n=L.w*L.h,seen=new Uint8Array(n),out=[],q,all=[0,0,L.w-1,L.h-1];
-  if(Math.hypot(s.a,s.b)<=.05&&Math.abs(s.l-wallL(L))<.2)return [holdAt(ph,x,y)]; // gris : trop proche du mur
-  for(q=0;q<n;q++)if(!seen[q]&&near(L,q,s,.07)){var m=region(L,q%L.w,Math.floor(q/L.w),s,.07,all,seen),f=m.length/n;if(f>.00035&&f<.03)out.push(m)}
-  out.sort(function(a,b){return b.length-a.length});out=out.slice(0,26).map(function(m){return hold(outline(L,m),L.w,s.hex)});
-  if(!out.some(function(h){return Math.hypot(h.x-x*1000,h.y-y*1000*ph.h/ph.w)<h.r+25}))out.push(holdAt(ph,x,y));
+  var L=ph.lab,px=Math.round(x*L.w),py=Math.round(y*L.h),s=seedAt(L,px,py),n=L.w*L.h,seen=new Uint8Array(n),out=[],q,all=[0,0,L.w-1,L.h-1],me=holdAt(ph,x,y);
+  if(!me)return [];
+  var W=wallOf(L);if(Math.hypot(s.a-W.a,s.b-W.b)<.05&&Math.abs(s.l-W.l)<.2)return [me]; // trop proche du mur
+  var ok=looks(L,s);
+  for(q=0;q<n;q++)if(!seen[q]&&ok(q)){var m=region(L,q%L.w,Math.floor(q/L.w),ok,all,seen),f=m.length/n;if(f>.0004&&f<.14){if(!edgy(L,m)&&stands(L,m))outlines(L,m).forEach(function(o){if(o.n>n*.0003)out.push(o)})}}
+  out.sort(function(a,b){return b.n-a.n});
+  out=out.filter(function(o){return o.n>out[0].n*.02}).slice(0,26).map(function(o){return hold(o,L.w,s.hex)});
+  if(!out.some(function(h){return Math.hypot(h.x-me.x,h.y-me.y)<Math.max(20,me.r)}))out.push(me);
   return out;
 }
+function stands(L,m){ // une prise tranche sur ce qui l'entoure ; une ombre ou une tache sur le tapis, non
+  var a=[0,0,0],b=[0,0,0],n=0,x0=1e9,y0=1e9,x1=0,y1=0,S={};m.forEach(function(q){S[q]=1;var x=q%L.w,y=(q-x)/L.w;x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);for(var c=0;c<3;c++)a[c]+=L.a[q*3+c]/m.length});
+  for(var i=0;i<72;i++){var t=i/72*6.28319,X=Math.round((x0+x1)/2+Math.cos(t)*((x1-x0)/2+7)),Y=Math.round((y0+y1)/2+Math.sin(t)*((y1-y0)/2+7));if(X<0||Y<0||X>=L.w||Y>=L.h||S[Y*L.w+X])continue;n++;for(var c=0;c<3;c++)b[c]+=L.a[(Y*L.w+X)*3+c]}
+  return !n||Math.abs(a[0]-b[0]/n)+2*Math.hypot(a[1]-b[1]/n,a[2]-b[2]/n)>.17;
+}
+function edgy(L,m){var b=0;m.forEach(function(q){var x=q%L.w,y=(q-x)/L.w;if(y>L.h-3)b++});return b>L.w*.12} // touche tout le bas : c'est le tapis
 function mainColor(H){ // couleur la plus représentative, un peu ravivée pour le dessin
   if(!H.length)return "";var a=[0,1,2].map(function(k){return H.map(function(h){return parseInt(h.c.substr(1+k*2,2),16)}).sort(function(x,y){return x-y})[H.length>>1]});
   var mx=Math.max.apply(null,a),mn=Math.min.apply(null,a),g=mx>0?Math.min(1.2,215/mx):1,av=(a[0]+a[1]+a[2])/3;if(mx-mn<22)return "#"+a.map(pad16).join("");
   return "#"+a.map(function(v){return pad16(Math.max(0,Math.min(255,(av+(v-av)*1.08)*g)))}).join("");
 }
+/* ---------- L'angle du mur : le tapis fait un V, et la lumière change d'un pan à l'autre ---------- */
+function median(v){v.sort(function(a,b){return a-b});return v[v.length>>1]}
+function scene(L){
+  var W=wallOf(L),A=L.a,w=L.w,h=L.h,F=[[],[],[]],x,y,q,c,k=1000/w,out={};
+  for(y=Math.floor(h*.965);y<h;y+=2)for(x=Math.floor(w*.06);x<w*.94;x+=3)for(c=0;c<3;c++)F[c].push(A[(y*w+x)*3+c]);
+  F=F.map(median);
+  function ds(q,l,a,b){return .3*Math.pow(A[q]-l,2)+2*(Math.pow(A[q+1]-a,2)+Math.pow(A[q+2]-b,2))}
+  var P=[],n=44,i,run=Math.round(h*.035);
+  if(.3*Math.pow(F[0]-W.l,2)+2*(Math.pow(F[1]-W.a,2)+Math.pow(F[2]-W.b,2))>.0016)for(i=0;i<n;i++){ // première zone de mur en partant du bas
+    x=Math.round((i+.5)/n*w);var on=0;for(y=h-2;y>h*.45;y--){q=(y*w+x)*3;if(ds(q,W.l,W.a,W.b)<ds(q,F[0],F[1],F[2])){if(++on>=run){P.push([x/w,(y+run)/w]);break}}else on=0}}
+  P=P.filter(function(p){return p[1]<h/w*.985});
+  var best=null;if(P.length>n*.55)for(var xb=.1;xb<=.905;xb+=.02){ // deux droites qui se rejoignent en xb
+    var wt=P.map(function(){return 1}),B=null;
+    for(var it=0;it<7;it++){B=lsq3(P,wt,xb);if(!B)break;wt=P.map(function(p){return 1/Math.max(.004,Math.abs(p[1]-B[0]-B[1]*p[0]-B[2]*Math.max(0,p[0]-xb)))})}
+    if(!B)continue;var e=0;P.forEach(function(p){e+=Math.min(.06,Math.abs(p[1]-B[0]-B[1]*p[0]-B[2]*Math.max(0,p[0]-xb)))});e/=P.length;if(!best||e<best.e)best={e:e,x:xb,B:B}}
+  var kink=null;
+  if(best&&best.e<.022){var B=best.B,yk=B[0]+B[1]*best.x,y0=B[0],y1=B[0]+B[1]+B[2]*(1-best.x);
+    if(Math.abs(B[2])>.14){kink=[best.x,yk];out.f=[[0,y0],[best.x,yk],[1,y1]]}else out.f=[[0,y0],[1,y1]];
+    out.f=out.f.map(function(p){return [Math.round(p[0]*1000),Math.round(p[1]*1000)]})}
+  // l'arête : la droite presque verticale où les deux côtés diffèrent le plus, du haut en bas
+  var bt=null,o1=Math.max(3,Math.round(w*.012)),o2=Math.round(w*.045);
+  function mur(q){return Math.abs(A[q]-W.l)<.24&&Math.hypot(A[q+1]-W.a,A[q+2]-W.b)<.07} // ni prise, ni vêtement
+  function score(xt,xb,yb){var D=[[],[],[]],N=46,i,j,c;for(i=1;i<N;i++){var t=i/N,x=(xt+(xb-xt)*t)*w,y=Math.round(yb*w*t*.97);if(x<o2+1||x>w-o2-2||y<0||y>=h)continue;
+      var a=[0,0,0],b=[0,0,0],m=0,tt=0;for(j=o1;j<=o2;j+=3){tt++;var qa=(y*w+Math.round(x-j))*3,qb=(y*w+Math.round(x+j))*3;if(!mur(qa)||!mur(qb))continue;m++;for(c=0;c<3;c++){a[c]+=A[qa+c];b[c]+=A[qb+c]}}if(m<tt*.6)continue;for(c=0;c<3;c++)D[c].push((b[c]-a[c])/m)}
+    if(D[0].length<N*.3)return 0;var M=D.map(function(v){return median(v.slice())}),sg=M[0]>0?1:-1,ok=D[0].filter(function(v){return v*sg>.006}).length/D[0].length;return (Math.abs(M[0])+2*Math.hypot(M[1],M[2]))*Math.pow(ok,1.5)}
+  var xs=[];if(kink)for(i=-3;i<=3;i++)xs.push(kink[0]+i*.012);else for(i=.12;i<=.88;i+=.02)xs.push(i);
+  xs.forEach(function(xb){var yb=kink?kink[1]:(out.f?out.f[0][1]/1000:h/w*.96);for(var dx=-.42;dx<=.421;dx+=.02){var sc=score(xb+dx,xb,yb)*(1-Math.abs(dx)*.25);if(!bt||sc>bt.s)bt={s:sc,a:[xb+dx,0,xb,yb]}}});
+  if(bt&&bt.s>(kink?.012:.04))out.a=bt.a.map(function(v){return Math.round(v*1000)});
+  else if(kink)out.a=[Math.round(kink[0]*1000),0,Math.round(kink[0]*1000),Math.round(kink[1]*1000)];
+  out.s=bt?bt.s:0;
+  return out;
+}
+function lsq3(P,wt,xb){ // moindres carrés pondérés sur 1, x, max(0, x-xb)
+  var M=[[0,0,0,0],[0,0,0,0],[0,0,0,0]],i,j,k;P.forEach(function(p,n){var v=[1,p[0],Math.max(0,p[0]-xb)];for(i=0;i<3;i++){for(j=0;j<3;j++)M[i][j]+=wt[n]*v[i]*v[j];M[i][3]+=wt[n]*v[i]*p[1]}});
+  for(i=0;i<3;i++){var b=i;for(j=i;j<3;j++)if(Math.abs(M[j][i])>Math.abs(M[b][i]))b=j;var t=M[i];M[i]=M[b];M[b]=t;if(Math.abs(M[i][i])<1e-9)return null;for(j=0;j<3;j++)if(j!==i){var f=M[j][i]/M[i][i];for(k=i;k<4;k++)M[j][k]-=f*M[i][k]}}
+  return [M[0][3]/M[0][0],M[1][3]/M[1][1],M[2][3]/M[2][2]];
+}
+/* Couleur moyenne de chaque pan, prise sur la photo de part et d'autre de l'arête */
+function faces(L,a,H){
+  var W=wallOf(L),k=1000/L.w,S=[[[],[],[]],[[],[],[]]],x,y,c;
+  for(y=6;y<a[3]/k&&y<L.h;y+=6)for(x=6;x<L.w-6;x+=6){var q=y*L.w+x;if(Math.hypot(L.a[q*3+1]-W.a,L.a[q*3+2]-W.b)>.045||Math.abs(L.a[q*3]-W.l)>.24)continue;
+    var xl=a[0]+(a[2]-a[0])*(y*k-a[1])/Math.max(1,a[3]-a[1]),g=x*k<xl?0:1;for(c=0;c<3;c++)S[g][c].push(L.rgb[q*4+c])}
+  return S.map(function(s){return s[0].length>20?"#"+s.map(function(v){return pad16(median(v))}).join(""):W.hex});
+}
 /* Le dessin gardé avec le bloc : quelques lignes de texte, pas d'image */
-function toDessin(ph,H){return H.length?{h:Math.round(ph.h/ph.w*1000),c:mainColor(H),p:H.map(function(h){return h.d}),i:H.map(function(h){return h.t||0}).join("")}:null}
+function toDessin(ph,H,x){if(!H.length)return null;
+  var z={h:Math.round(ph.h/ph.w*1000),c:mainColor(H),w:ph.lab?wallOf(ph.lab).hex:"",p:H.map(function(h){return h.d}),i:H.map(function(h){return h.t||0}).join("")};
+  if(x&&x.a){z.a=x.a;if(ph.lab)z.g=faces(ph.lab,x.a)}if(x&&x.f)z.f=x.f;if(x&&x.l)z.l=x.l;return z}
+function mix(a,b,t){return "#"+[1,3,5].map(function(k){return pad16(parseInt(a.substr(k,2),16)*(1-t)+parseInt(b.substr(k,2),16)*t)}).join("")}
 function dessinSVG(b,cls){
-  var z=b.z,H=z?Math.max(700,Math.min(1900,z.h)):1250,R=rng(hash(b.id||"bloc")),s='<svg class="'+(cls||"des")+'" viewBox="0 0 1000 '+H+'" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Dessin du bloc'+(z?", "+z.p.length+" prises":"")+'">',i,j;
-  s+='<rect width="1000" height="'+H+'" fill="#DDE3E6"/>';
-  var cut=300+R()*400,sl=60+R()*120;
-  s+='<path d="M'+r1(cut)+' 0L'+r1(cut+sl)+' '+H+'H1000V0Z" fill="#CBD4D9"/><path d="M0 0H1000V'+r1(90+R()*60)+'L0 '+r1(40+R()*50)+'Z" fill="#EDF1F2"/>';
-  for(j=1;j*250<H;j++)s+='<path d="M0 '+(j*250)+'H1000" stroke="#B7C2C8" stroke-width="3"/>';
-  for(i=0;i<5;i++)for(j=0;j<H/125;j++)s+='<circle cx="'+(100+i*200)+'" cy="'+(62+j*125)+'" r="5" fill="#A9B6BD"/>';
-  s+='<path d="M0 '+(H-46)+'Q500 '+(H-62)+' 1000 '+(H-46)+'V'+H+'H0Z" fill="#13242E" opacity=".85"/>';
-  if(z)z.p.forEach(function(d,k){
-    s+='<path d="'+d+'" transform="translate(9 14)" fill="#13242E" opacity=".28"/><path d="'+d+'" fill="'+z.c+'" stroke="#13242E" stroke-opacity=".55" stroke-width="5" stroke-linejoin="round"/>';
-  });
+  var z=b.z,H=z?Math.max(700,Math.min(1900,z.h)):1250,R=rng(hash(b.id||"bloc")),W=mix(z&&z.w||"#D9DFE3","#F3EFE6",.38),i,j,id="hg"+(b.id||"x")+(cls||""),dark=z&&(parseInt(z.c.substr(1,2),16)*.3+parseInt(z.c.substr(3,2),16)*.6+parseInt(z.c.substr(5,2),16)*.1)<95;
+  var s='<svg class="'+(cls||"des")+'" viewBox="0 0 1000 '+H+'" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Dessin du bloc'+(z?", "+z.p.length+" prises":"")+'">';
+  if(z)s+='<defs><linearGradient id="'+id+'" x1=".2" y1="0" x2=".75" y2="1"><stop offset="0" stop-color="'+mix(z.c,"#FFFFFF",dark?.34:.26)+'"/><stop offset=".45" stop-color="'+z.c+'"/><stop offset="1" stop-color="'+mix(z.c,"#0B141A",dark?.45:.3)+'"/></linearGradient></defs>';
+  s+='<rect width="1000" height="'+H+'" fill="'+W+'"/>';
+  var ink=mix(W,"#13242E",.34),dot=function(x,y,k){return '<circle cx="'+r1(x)+'" cy="'+r1(y)+'" r="'+r1(5*(k||1))+'" fill="'+mix(W,"#13242E",.3)+'"/>'},fl=z&&z.f;
+  if(z&&z.a){ // deux pans de mur et leur arête
+    var a=z.a,up=(a[2]-a[0])/Math.max(80,a[3]-a[1]),xt=a[0]-a[1]*up,G=(z.g||[W,W]).map(function(c){return mix(c,"#F3EFE6",.32)}),yb,ml,mr,lum=function(c){return parseInt(c.substr(1,2),16)+parseInt(c.substr(3,2),16)*2+parseInt(c.substr(5,2),16)*.5};
+    if(!fl||fl.length<3){yb=Math.min(a[3],H-70);var xb0=xt+up*yb;fl=[[0,yb+xb0*.2],[xb0,yb],[1000,yb+(1000-xb0)*.2]].map(function(p){return [Math.round(p[0]),Math.round(p[1])]})}
+    var fy=function(x){for(var i=1;i<fl.length;i++)if(x<=fl[i][0]||i===fl.length-1){var p=fl[i-1],q=fl[i];return p[1]+(q[1]-p[1])*(x-p[0])/Math.max(1,q[0]-p[0])}};
+    yb=a[3];for(i=0;i<6;i++)yb=fy(Math.max(0,Math.min(1000,xt+up*yb)));var xb=xt+up*yb;
+    if(Math.abs(lum(G[0])-lum(G[1]))<34){var dk=lum(G[0])<lum(G[1])?0:1;G[dk]=mix(G[dk],"#13242E",.1)}
+    ml=(yb-fy(0))/Math.max(60,xb);mr=(fy(1000)-yb)/Math.max(60,1000-xb);
+    s+='<path d="M'+r1(xt)+' 0L'+r1(xb)+' '+r1(yb)+'V'+H+'H0V0Z" fill="'+G[0]+'"/><path d="M'+r1(xt)+' 0L'+r1(xb)+' '+r1(yb)+'V'+H+'H1000V0Z" fill="'+G[1]+'"/>';
+    // l'ombre dans l'angle, puis les rangées de vis qui filent vers l'arête
+    [[-190,ml,"a"],[190,mr,"b"]].forEach(function(o){s+='<defs><linearGradient id="'+id+o[2]+'" gradientUnits="userSpaceOnUse" x1="'+r1(xb)+'" y1="'+r1(yb)+'" x2="'+r1(xb+o[0])+'" y2="'+r1(yb-o[0]*up)+'"><stop offset="0" stop-color="#13242E" stop-opacity=".2"/><stop offset="1" stop-color="#13242E" stop-opacity="0"/></linearGradient></defs><path d="M'+r1(xt)+' 0L'+r1(xb)+' '+r1(yb)+'V'+H+'H'+(o[0]<0?0:1000)+'V0Z" fill="url(#'+id+o[2]+')"/>'});
+    for(j=-3;j<H/125+3;j++){var y0=40+j*125,xc=xt+up*y0,t=.35+.65*Math.max(0,Math.min(1,y0/yb));
+      for(i=1;i<9;i++){var dd=i*118+i*i*9,x1=xc-dd,y1=y0-ml*t*dd,x2=xc+dd,y2=y0+mr*t*dd,k=.8+i*.07;if(x1>8&&y1>8&&y1<fy(x1)-14)s+=dot(x1,y1,k);if(x2<992&&y2>8&&y2<fy(x2)-14)s+=dot(x2,y2,k)}}
+    if(z.l)s+='<path d="'+z.l+'" fill="none" stroke="'+ink+'" stroke-width="5" stroke-linecap="round" opacity=".7"/>';
+    s+='<path d="M'+r1(xt)+' 0L'+r1(xb)+' '+r1(yb)+'" fill="none" stroke="'+mix(W,"#13242E",.5)+'" stroke-width="7"/>';
+  } else {
+    if(z&&z.l)s+='<path d="'+z.l+'" fill="none" stroke="'+ink+'" stroke-width="7" stroke-linecap="round"/>';
+    for(i=0;i<5;i++)for(j=0;j<H/125;j++)s+=dot(100+i*200,62+j*125);
+  }
+  s+=fl?'<path d="M-10 '+fl[0][1]+'L'+fl.map(function(p){return p.join(" ")}).join("L")+'L1010 '+fl[fl.length-1][1]+'V'+(H+10)+'H-10Z" fill="#6F757B" stroke="#555C63" stroke-width="6"/>':(z&&z.s?'<path d="'+z.s+'V'+(H+10)+'H-10Z" fill="#6F757B"/>':'<path d="M0 '+(H-46)+'Q500 '+(H-62)+' 1000 '+(H-46)+'V'+H+'H0Z" fill="#6F757B"/>');
+  if(z)z.p.forEach(function(d){s+='<path d="'+d+'" transform="translate(10 16)" fill="#13242E" opacity=".26"/><path d="'+d+'" fill="url(#'+id+')" stroke="'+(dark?"#0B141A":mix(z.c,"#0B141A",.55))+'" stroke-width="5" stroke-linejoin="round"/>'});
   if(z&&z.i)z.p.forEach(function(d,k){var t=z.i.charAt(k);if(t!=="1"&&t!=="2")return;var n=d.match(/-?\d+/g).map(Number),x0=1e9,x1=0,y=0,c=n.length/2;for(var q=0;q<n.length;q+=2){x0=Math.min(x0,n[q]);x1=Math.max(x1,n[q]);y+=n[q+1]}y/=c;var x=x1<900?x1+46:x0-46; // à côté de la prise, jamais dessus
-    s+='<g transform="translate('+Math.round(Math.max(50,Math.min(950,x)))+' '+Math.round(Math.max(50,y))+')"><circle r="33" fill="#13242E"/><path d="'+(t==="1"?"M-11 -15L16 0L-11 15Z":"M-10 18V-18M-10 -17H15L8 -7L15 3H-10")+'" fill="#fff" stroke="#fff" stroke-width="5" stroke-linejoin="round"/></g>'});
+    s+='<g transform="translate('+Math.round(Math.max(50,Math.min(950,x)))+' '+Math.round(Math.max(50,y))+')"><circle r="33" fill="#13242E" stroke="#fff" stroke-width="5"/><path d="'+(t==="1"?"M-11 -15L16 0L-11 15Z":"M-10 18V-18M-10 -17H15L8 -7L15 3H-10")+'" fill="#fff" stroke="#fff" stroke-width="5" stroke-linejoin="round"/></g>'});
   return s+'</svg>';
 }
 
@@ -4553,7 +4682,7 @@ function salleHTML(){
   var all=vivants(),old=store.blocs.filter(function(b){return b.fini}),src=BF.old?old:all,h="",sel=BF.sel;
   var L=src.filter(function(b){return (!BF.n||b.n===BF.n)&&(BF.e<0||b.e===BF.e)}).sort(function(a,b){return a.d<b.d?1:-1});
   if(!BF.old){
-    h+='<p class="note">'+(sel?'Secteur '+sel.s+' choisi. Prends la photo, j\'en fais un dessin.':'Touche le mur où tu es, puis prends le bloc en photo. J\'en fais un dessin, la photo n\'est pas gardée.')+'</p>'
+    h+='<p class="note">'+(sel?'Secteur '+sel.s+' choisi. Prends la photo, j\'en fais un dessin.':'Touche le mur où tu es, puis prends le bloc en photo, sans personne devant si possible. J\'en fais un dessin, la photo n\'est pas gardée.')+'</p>'
       +'<label class="btn day filebtn">'+CAM+(sel?'Photographier un bloc du secteur '+sel.s:'Photographier un bloc')+'<input type="file" accept="image/*" id="bFile" aria-label="Photographier un bloc"></label>'
       +planSVG(L.concat(sel?[{x:sel.x,y:sel.y,sel:1}]:[]),sel)
       +(all.length?'<p class="pkey"><span><i class="k0"></i>À essayer</span><span><i class="k1"></i>En cours</span><span><i class="k2"></i>Réussi</span></p>':"")
@@ -4597,7 +4726,7 @@ function recapHTML(){
 var BD=null;
 function openBloc(b,photo,neuf){
   lastFocus=document.activeElement;openCtx=null;T.view=false;
-  BD={b:Object.assign({},b),ph:photo||null,H:[],neuf:!!neuf,msg:"",vue:photo?"photo":"dessin"};
+  BD={b:Object.assign({},b),ph:photo||null,H:[],neuf:!!neuf,msg:"",x:photo?scene(photo.lab):{},vue:photo?"photo":"dessin"};
   if(photo)BD.url=URL.createObjectURL(photo.f);
   sheet.className="sheet t-esc";document.getElementById("sIco").innerHTML=ICO.esc;
   document.getElementById("sWhen").textContent="";
@@ -4613,10 +4742,11 @@ function drawBloc(){
   if(ph){
     var hh=ph.h/ph.w*1000;
     h+='<div class="opts" role="group" aria-label="Affichage"><button data-vv="photo" aria-pressed="'+(d.vue==="photo")+'">Photo</button><button data-vv="dessin" aria-pressed="'+(d.vue==="dessin")+'">Dessin</button></div>';
-    h+=d.vue==="photo"?'<div class="bphoto" id="vPhoto" style="'+dim(ph.w/ph.h)+'"><img src="'+d.url+'" alt="Photo du bloc"><svg viewBox="0 0 1000 '+hh+'" aria-hidden="true">'+d.H.map(function(o){return '<path d="'+o.d+'"/>'}).join("")+'</svg></div>'
-      :'<div class="bphoto" style="'+dim(ph.w/ph.h)+'">'+dessinSVG({id:b.id,z:toDessin(ph,d.H)},"big")+'</div>';
+    h+=d.vue==="photo"?'<div class="bphoto" id="vPhoto" style="'+dim(ph.w/ph.h)+'"><img src="'+d.url+'" alt="Photo du bloc"><svg viewBox="0 0 1000 '+hh+'" aria-hidden="true">'+d.H.map(function(o){return '<path d="'+o.d+'"/>'}).join("")+(d.x.a?'<line class="ang" x1="'+d.x.a[0]+'" y1="'+d.x.a[1]+'" x2="'+d.x.a[2]+'" y2="'+d.x.a[3]+'"/>':"")+(d.ang&&d.ang.length?'<circle class="ang" cx="'+d.ang[0]+'" cy="'+d.ang[1]+'" r="16"/>':"")+'</svg></div>'
+      :'<div class="bphoto" style="'+dim(ph.w/ph.h)+'">'+dessinSVG({id:b.id,z:toDessin(ph,d.H,d.x)},"big")+'</div>';
     h+='<p class="lire" role="status">'+esc(d.msg||(d.H.length?(d.vue==="photo"?"Touche une prise oubliée pour l'ajouter, ou une prise en trop pour l'enlever.":"Une prise manque ? Reviens sur Photo et touche-la."):(d.vue==="photo"?"Touche une prise du bloc : je trouve les autres de la même couleur.":"Aucune prise repérée. Reviens sur Photo et touche une prise.")))+'</p>';
-    if(d.H.length&&d.vue==="photo")h+='<button class="linkbtn" id="vVide" style="align-self:center">Effacer les prises et recommencer</button>';
+    if(d.vue==="photo")h+='<div class="angl">'+(d.ang?'<button class="linkbtn" id="vAngX">Annuler</button>':'<button class="linkbtn" id="vAng">'+(d.x.a?"Replacer l'angle du mur":"Le mur est en angle")+'</button>'+(d.x.a?'<button class="linkbtn" id="vPlat">Le mur est plat</button>':""))+'</div>';
+    if(d.H.length&&!d.ang&&d.vue==="photo")h+='<button class="linkbtn" id="vVide" style="align-self:center">Effacer les prises et recommencer</button>';
   } else {
     if(b.z||!b.nophoto)h+='<div class="bphoto"'+(b.z?' style="'+dim(1000/Math.max(700,Math.min(1900,b.z.h)))+'"':"")+'>'+vue(b,"big")+'</div>';
     h+='<label class="btn filebtn">'+CAM+(b.z?"Refaire le dessin":"Dessiner à partir d'une photo")+'<input type="file" accept="image/*" id="vFile" aria-label="Photo pour le dessin"></label>';
@@ -4648,14 +4778,22 @@ function newBloc(file,old){
 /* Le coach regarde la photo : niveau, couleur, et une boîte par prise. Le contour exact est ensuite relevé ici. */
 function readPhoto(p,d){
   b64(p.f).then(function(data){
-    return ask("Tu repères un bloc d'escalade sur une photo pour en faire un dessin. Tu réponds uniquement par un objet JSON, sans texte autour.",[{role:"user",content:[{type:"image",source:{type:"base64",media_type:"image/jpeg",data:data}},{type:"text",text:"Photo d'un mur de Climb World, "+p.w+" x "+p.h+" pixels (origine en haut à gauche). Un bloc est l'ensemble des prises d'une même couleur. En haut du bloc, une étiquette porte un numéro de 1 à 7 : c'est son niveau. Si plusieurs blocs sont visibles, prends celui qui est le plus au centre.\n\nRéponds exactement sous cette forme :\n{\"niveau\": 3, \"couleur\": \"rouge\", \"prises\": [[x, y, largeur, hauteur], ...], \"depart\": [0, 1], \"arrivee\": [8]}\n\n- « prises » : une boîte bien ajustée par prise de ce bloc, en pixels, de bas en haut. Toutes ses prises, et aucune prise d'une autre couleur, ni volume, ni étiquette.\n- « depart » et « arrivee » : positions dans la liste « prises » (à partir de 0), seulement si elles sont indiquées sur le mur ; sinon une liste vide.\n- « niveau » : null si le numéro ne se lit pas clairement ; ne le devine pas à la difficulté apparente.\n- « couleur » : un ou deux mots français."}]}],{effort:"medium",max:12000});
+    return ask("Tu repères un bloc d'escalade sur une photo pour en faire un dessin. Tu réponds uniquement par un objet JSON, sans texte autour.",[{role:"user",content:[{type:"image",source:{type:"base64",media_type:"image/jpeg",data:data}},{type:"text",text:"Photo d'un mur de Climb World, "+p.w+" x "+p.h+" pixels (origine en haut à gauche). Un bloc est l'ensemble des prises d'une même couleur. En haut ou au départ du bloc, une étiquette peut porter un numéro de 1 à 7 : c'est son niveau. Si plusieurs blocs sont visibles, prends celui qui est le plus au centre ou qu'une personne est en train de grimper.\n\nRéponds exactement sous cette forme :\n{\"niveau\": 3, \"couleur\": \"noir\", \"prises\": [[[x,y],[x,y],[x,y], ...], ...], \"depart\": [0], \"arrivee\": [5], \"aretes\": [[x1,y1,x2,y2], ...], \"tapis\": [[x,y], ...]}\n\n- « prises » : pour chaque prise de ce bloc, de bas en haut, son contour en 8 à 16 points qui suivent bien son bord, en pixels. Les gros volumes de la même couleur que le bloc comptent comme des prises. Sépare deux prises qui se touchent.\n- N'inclus jamais une personne : ni cheveux, ni vêtements, ni peau, ni chaussures. Si quelqu'un cache une partie d'une prise, trace seulement ce que tu vois de la prise.\n- N'inclus ni le mur, ni les trous de vis, ni l'étiquette, ni une prise d'une autre couleur.\n- « depart » et « arrivee » : positions dans la liste « prises » (à partir de 0), seulement si c'est indiqué sur le mur ; sinon une liste vide.\n- « aretes » : au plus 8 segments, là où deux pans de mur se rejoignent. L'angle principal, celui qui sépare le mur de gauche du mur de droite, en premier et sur toute sa hauteur, même si quelqu'un en cache une partie. Liste vide si le mur est plat.\n- « tapis » : la ligne du haut du tapis de sol, de gauche à droite, en 2 à 6 points ; liste vide si on ne le voit pas.\n- « niveau » : null si le numéro ne se lit pas clairement ; ne le devine pas à la difficulté apparente.\n- « couleur » : un ou deux mots français."}]}],{effort:"medium",max:12000});
   }).then(function(t){
     var m=t.match(/\{[\s\S]*\}/),o=m?JSON.parse(m[0]):{};
     if(BD!==d)return;keepBloc();
-    var n=+o.niveau,B=(Array.isArray(o.prises)?o.prises:[]).filter(function(q){return Array.isArray(q)&&q.length>=4&&q.every(function(v){return isFinite(v)})&&q[2]>0&&q[3]>0&&q[0]<p.w&&q[1]<p.h&&q[0]+q[2]>0&&q[1]+q[3]>0&&q[2]*q[3]<p.w*p.h*.12}).slice(0,40),okN=n>=1&&n<=7&&n===Math.floor(n);
+    var ok2=function(q){return Array.isArray(q)&&q.length===2&&isFinite(q[0])&&isFinite(q[1])&&q[0]>-60&&q[1]>-60&&q[0]<p.w+60&&q[1]<p.h+60},kk=1000/p.w;
+    var n=+o.niveau,B=(Array.isArray(o.prises)?o.prises:[]).filter(function(q){return Array.isArray(q)&&q.length>=3&&q.every(ok2)}).slice(0,40),okN=n>=1&&n<=7&&n===Math.floor(n);
+    var ar=(Array.isArray(o.aretes)?o.aretes:[]).filter(function(q){return Array.isArray(q)&&q.length===4&&ok2([q[0],q[1]])&&ok2([q[2],q[3]])}).slice(0,8),ta=(Array.isArray(o.tapis)?o.tapis:[]).filter(ok2).slice(0,8).sort(function(a,b){return a[0]-b[0]});
+    var kp=function(v){return Math.round(v*kk)};
+    if(!d.man&&Array.isArray(o.aretes)){ // la plus longue arête presque verticale sépare les deux pans
+      var mn=-1,ml=0;ar.forEach(function(q,i){var dy=Math.abs(q[3]-q[1]),l=Math.hypot(q[2]-q[0],dy);if(dy>Math.abs(q[2]-q[0])*1.3&&l>p.h*.3&&l>ml){ml=l;mn=i}});
+      delete d.x.a;delete d.x.l;if(mn>=0){var q=ar[mn].map(kp);if(q[1]>q[3])q=[q[2],q[3],q[0],q[1]];d.x.a=q}
+      var au=ar.filter(function(q,i){return i!==mn});if(au.length)d.x.l=au.map(function(q){q=q.map(kp);return "M"+q[0]+" "+q[1]+"L"+q[2]+" "+q[3]}).join("")}
+    if(!d.man&&ta.length>1){d.x.f=ta.map(function(q){return q.map(kp)});if(d.x.f[0][0]>0)d.x.f.unshift([0,d.x.f[0][1]]);var fz=d.x.f[d.x.f.length-1];if(fz[0]<1000)d.x.f.push([1000,fz[1]])}
     if(okN&&!d.b.n)d.b.n=n;
     if(o.couleur&&!d.b.c)d.b.c=String(o.couleur).slice(0,40);
-    if(B.length&&!d.H.length){d.H=B.map(function(q){var k=o.prises.indexOf(q),h=holdBox(p,q);h.t=(o.depart||[]).indexOf(k)>=0?1:((o.arrivee||[]).indexOf(k)>=0?2:0);return h});d.vue="dessin"}
+    if(B.length&&!d.H.length){d.H=B.map(function(q){var k=o.prises.indexOf(q),h=holdPoly(p,q);h.t=(o.depart||[]).indexOf(k)>=0?1:((o.arrivee||[]).indexOf(k)>=0?2:0);return h});d.vue="dessin"}
     d.msg=(okN?"Niveau "+n+" lu sur l'étiquette":"Numéro illisible, choisis le niveau ci-dessous")+(B.length?", "+B.length+" prise"+(B.length>1?"s":"")+" repérée"+(B.length>1?"s":"")+". Pour corriger, touche les prises sur Photo.":". Touche une prise sur la photo pour lancer le dessin.");
     drawBloc();
   }).catch(function(e){if(BD!==d)return;keepBloc();d.msg="Repérage impossible : "+low1(errMsg(e))+" Touche une prise sur la photo pour faire le dessin.";drawBloc()});
@@ -4663,8 +4801,13 @@ function readPhoto(p,d){
 function tapPhoto(e,box){
   var d=BD,r=box.getBoundingClientRect(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height,ax=x*1000,ay=y*1000*d.ph.h/d.ph.w;
   if(x<0||y<0||x>1||y>1)return;keepBloc();d.msg="";
+  if(d.ang){ // on place l'angle : un point en haut, un point au tapis
+    d.ang=d.ang.concat([Math.round(ax),Math.round(ay)]);
+    if(d.ang.length<4)d.msg="Maintenant, touche le bas de l'angle, au ras du tapis.";
+    else{var g=d.ang;if(g[1]>g[3])g=[g[2],g[3],g[0],g[1]];d.ang=null;if(g[3]-g[1]<120)d.msg="Les deux points sont trop proches. Recommence avec le haut et le bas de l'angle.";else{var u=(g[2]-g[0])/(g[3]-g[1]);d.x.a=[Math.round(g[0]-g[1]*u),0,g[2],g[3]];var F=d.x.f;d.x.f=[[0,F?F[0][1]:Math.round(g[3]+g[2]*.2)],[g[2],g[3]],[1000,F?F[F.length-1][1]:Math.round(g[3]+(1000-g[2])*.2)]];delete d.x.l;d.man=1;d.msg="Angle placé."}}
+    drawBloc();return}
   var hit=-1,bd=1e9;d.H.forEach(function(o,i){var q=Math.hypot(o.x-ax,o.y-ay);if(q<Math.max(o.r,26)&&q<bd){bd=q;hit=i}});
-  if(hit>=0)d.H.splice(hit,1);else if(!d.H.length)d.H=sameColor(d.ph,x,y);else d.H.push(holdAt(d.ph,x,y));
+  if(hit>=0)d.H.splice(hit,1);else{var nv=d.H.length?[holdAt(d.ph,x,y)].filter(Boolean):sameColor(d.ph,x,y);if(nv.length)d.H=d.H.concat(nv);else d.msg="Là, c'est le mur. Touche le milieu d'une prise."}
   drawBloc();
 }
 /* Un bloc réussi un jour d'escalade s'ajoute au carnet de la séance */
@@ -4684,7 +4827,7 @@ function saveBloc(){
   if(b.e===2&&was!==2)b.r=iso(today);
   function end(){if(i<0)store.blocs.push(b);else store.blocs[i]=b;persist();dropPhoto();BD=null;BF.sel=null;closeDetail();renderAll();
     if(b.e===2&&was!==2)toast("Niveau "+b.n+" réussi",cr?"Ajouté au carnet de ta séance du jour.":"Bien joué.",true)}
-  if(d.ph){b.z=toDessin(d.ph,d.H)||b.z||undefined;if(!b.z)delete b.z;else{b.nophoto=1;if(!d.neuf)pDel(b.id)}}
+  if(d.ph){b.z=toDessin(d.ph,d.H,d.x)||b.z||undefined;if(!b.z)delete b.z;else{b.nophoto=1;if(!d.neuf)pDel(b.id)}}
   end();
 }
 (function(){
@@ -4711,6 +4854,9 @@ function saveBloc(){
     if(!BD||openCtx)return;
     var pl=e.target.closest("#vPlan svg");
     if(pl){keepBloc();Object.assign(BD.b,spot(pl,e));drawBloc();return}
+    if(e.target.closest("#vAng")){keepBloc();BD.ang=[];BD.msg="Touche le haut de l'angle, là où les deux murs se rejoignent.";drawBloc();return}
+    if(e.target.closest("#vAngX")){keepBloc();BD.ang=null;BD.msg="";drawBloc();return}
+    if(e.target.closest("#vPlat")){keepBloc();delete BD.x.a;delete BD.x.l;if(BD.x.f&&BD.x.f.length>2)delete BD.x.f;BD.man=1;BD.msg="Mur plat.";drawBloc();return}
     var pb=e.target.closest("#vPhoto");if(pb){tapPhoto(e,pb);return}
     var t=e.target.closest("button");if(!t)return;
     if(t.hasAttribute("data-vv")){keepBloc();BD.vue=t.getAttribute("data-vv");BD.msg="";drawBloc()}
